@@ -37,3 +37,13 @@ inputs:
     type: files
     required: false
     summary: A Dexcom Clarity or FreeStyle LibreLink CSV export.
+    # Select importer suggests this importer for dropped files that match (w4h-app importerDetect.js).
+    # The importer still checks the files itself (mapping.check_recognized).
+    keywords: [glucose, cgm, dexcom, libre, freestyle]
+    detect_headers:
+      - Event Type,Glucose Value (mg/dL)
+      - Event Type,Glucose Value (mmol/L)
+      - Device Timestamp,Historic Glucose mg/dL
+      - Device Timestamp,Historic Glucose mmol/L
+      - Device Timestamp,Scan Glucose mg/dL
+      - Device Timestamp,Scan Glucose mmol/L
