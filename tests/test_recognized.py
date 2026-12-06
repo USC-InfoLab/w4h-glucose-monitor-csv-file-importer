@@ -77,7 +77,10 @@ def _matches(rel, headers, spec):
 def test_contribution_yaml_patterns_match_fixtures():
     doc = yaml.safe_load((ROOT / "contribution.yaml").read_text())
     spec = next(i for i in doc["inputs"] if i.get("type") == "files")
-    for path in FIXTURES.rglob("*.csv"):
+    for path in [*FIXTURES.rglob("*.csv"), *FIXTURES.rglob("*.txt")]:
         rel = str(path.relative_to(FIXTURES))
-        headers = path.read_text(encoding="utf-8-sig").splitlines()[0].split(",")
+        first = path.read_text(encoding="utf-8-sig").splitlines()
+        line = max(first[:40], key=lambda row: max(row.count(d) for d in ",\t;"))
+        delim = max(",\t;", key=line.count)
+        headers = line.split(delim)
         assert _matches(rel, headers, spec), f"{rel} is not matched by detect/detect_headers in contribution.yaml"

@@ -1,5 +1,6 @@
 """Load contribution.yaml and resolve automated / live sample files."""
 
+import os
 from pathlib import Path
 
 import yaml
@@ -15,6 +16,23 @@ def load_contribution(root: Path | None = None) -> dict:
     if not isinstance(doc, dict):
         raise ValueError("contribution.yaml must be a mapping")
     return doc
+
+
+def import_batch_fields(import_from: str = "files") -> dict:
+    """Identity on every csv-batch: importer slug, version, fixtures vs files."""
+    kind = import_from if import_from in ("fixtures", "sample", "files") else "files"
+    try:
+        doc = load_contribution()
+    except FileNotFoundError:
+        doc = {}
+    slug = os.environ.get("W4H_CONTRIBUTION_SLUG") or doc.get("slug")
+    version = os.environ.get("W4H_CONTRIBUTION_VERSION") or doc.get("version")
+    fields = {"import_from": kind}
+    if slug:
+        fields["contribution"] = str(slug)
+    if version:
+        fields["contribution_version"] = str(version)
+    return fields
 
 
 def _fixture_paths(spec: dict, root: Path) -> list[Path]:

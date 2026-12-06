@@ -1,4 +1,4 @@
-"""Known glucose-monitor CSV layouts.
+"""Known glucose-monitor CSV / TXT layouts.
 
 Column sets are taken from public Kaggle exports (do not vendor those files;
 they can contain real names and serials). A file matches when its canonical
@@ -96,8 +96,6 @@ SHAPES: dict[str, dict] = {
             "serialnumber",
             "devicetimestamp",
             "recordtype",
-            "rapidactinginsulinunits",
-            "carbohydratesgrams",
         },
         "any": {
             "historicglucosemgdl",
@@ -143,6 +141,31 @@ def _is_dexcom(headers: list[str]) -> bool:
 def _is_libre(headers: list[str]) -> bool:
     canon = _canon_set(headers)
     return "serialnumber" in canon and "devicetimestamp" in canon
+
+
+def is_glucose_header(headers: list[str]) -> bool:
+    """True when this row is the Dexcom or Libre column header, not a preamble line."""
+    return bool(matched_shape(headers) or _is_dexcom(headers) or _is_libre(headers))
+
+
+def skip_to_header(reader) -> list[str]:
+    """Advance a csv.reader past Libre/Clarity preamble to the column header.
+
+    Preamble lines are short (a title, "Generated on …"). The first wide row is
+    the header; do not keep reading into data rows.
+    """
+    for _ in range(40):
+        row = next(reader, None)
+        if row is None:
+            break
+        headers = [h.strip() for h in row]
+        if is_glucose_header(headers):
+            return headers
+        wide = [c for c in headers if c]
+        if len(wide) <= 2:
+            continue
+        return headers
+    return []
 
 
 def keep_row(headers: list[str], cells: list[str]) -> bool:

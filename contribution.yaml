@@ -36,10 +36,24 @@ inputs:
   - key: files
     type: files
     required: false
-    summary: A Dexcom Clarity or FreeStyle LibreLink CSV export.
+    summary: A Dexcom Clarity or FreeStyle Libre CSV or .txt export.
+    extra_note: Libre .txt is the same historic-glucose table as the CSV (often tab-separated, with a short preamble). When both are present they load into one table; duplicate rows are skipped.
+    accept: [csv, txt, tsv]
+    docs:
+      - url: https://www.dexcom.com/en-us/faqs/can-i-export-raw-data
+        label: Dexcom Clarity export
+      - url: https://www.freestyle.abbott/en-us/support/faq/apps/downloading-glucose-data-from-the-freestyle-libre-3-app.html
+        label: LibreView download
     # Select importer suggests this importer for dropped files that match (w4h-app importerDetect.js).
     # The importer still checks the files itself (mapping.check_recognized).
-    keywords: [glucose, cgm, dexcom, libre, freestyle]
+    keywords: [glucose, cgm, dexcom, libre, freestyle, clarity]
+    detect:
+      - '*glucose*.csv'
+      - '*glucose*.txt'
+      - '*dexcom*.csv'
+      - '*libre*.csv'
+      - '*libre*.txt'
+      - '*clarity*.csv'
     detect_headers:
       - Event Type,Glucose Value (mg/dL)
       - Event Type,Glucose Value (mmol/L)

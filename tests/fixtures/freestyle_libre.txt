@@ -1,0 +1,6 @@
+Glucose
+Generated on 6/1/2024 12:00 PM UTC
+Device	Serial Number	Device Timestamp	Record Type	Historic Glucose mmol/L	Scan Glucose mmol/L
+FreeStyle LibreLink	SYNTH-LIBRE-001	6/1/2024 8:00	0	5.6	
+FreeStyle LibreLink	SYNTH-LIBRE-001	6/1/2024 8:15	0	5.8	
+FreeStyle LibreLink	SYNTH-LIBRE-001	6/1/2024 9:00	0	6.2	

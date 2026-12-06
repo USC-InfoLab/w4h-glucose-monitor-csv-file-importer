@@ -197,3 +197,35 @@ def test_validate_command(data_dir):
     from w4h_glucose_monitor_csv_file_importer.manifest import write_manifest
     write_manifest(data_dir, manifest)
     assert main(["validate", "--data-dir", str(data_dir)]) == 1
+
+
+def test_plan_libre_txt_only(tmp_path):
+    src = FIXTURES / "freestyle_libre.txt"
+    dest = tmp_path / src.name
+    dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    manifest = plan_files([dest])
+    libre = _signal(manifest, "freestyle_libre")
+    assert libre["matched_shape"] == "freestyle_libre"
+    assert libre["delimiter"] == "\t"
+    assert libre["geomts_mapping"]["subject"] == "serial_number"
+
+
+def test_plan_csv_and_txt_share_libre_table(tmp_path, capsys):
+    for name in ("freestyle_libre.csv", "freestyle_libre.txt"):
+        shutil.copy(FIXTURES / name, tmp_path / name)
+    manifest = plan_directory(tmp_path)
+    assert [s["slug"] for s in manifest["signals"]] == ["freestyle_libre"]
+    libre = _signal(manifest, "freestyle_libre")
+    assert set(libre["files"]) == {"freestyle_libre.csv", "freestyle_libre.txt"}
+    assert "same freestyle_libre layout" in capsys.readouterr().out
+
+
+def test_import_libre_txt_maps_headers(tmp_path):
+    shutil.copy(FIXTURES / "freestyle_libre.txt", tmp_path / "freestyle_libre.txt")
+    client = FakeClient()
+    manifest = plan_files([tmp_path / "freestyle_libre.txt"])
+    import_signal(client, "ds", manifest["signals"][0], tmp_path)
+    rows = client.imports[0][1]["rows"]
+    assert rows[0]["serial_number"] == "SYNTH-LIBRE-001"
+    assert rows[0]["historic_glucose_mmol"] == "5.6"
+    assert len(rows) == 3

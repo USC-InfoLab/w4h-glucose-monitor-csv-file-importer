@@ -37,8 +37,8 @@ def _print_plan(manifest: dict, review: dict) -> None:
         print(f"ERROR {e}")
 
 
-def _resolve_sources(args) -> tuple[Path, dict, bool]:
-    """Return (data_dir, planned_manifest_or_None, write_sidecar).
+def _resolve_sources(args) -> tuple[Path, dict, bool, str]:
+    """Return (data_dir, planned_manifest_or_None, write_sidecar, import_from).
 
     Default: contribution.yaml live sample, planned in memory (in-app Run).
     --data-dir: that folder + reviewed-manifest flow.
@@ -52,13 +52,14 @@ def _resolve_sources(args) -> tuple[Path, dict, bool]:
             and getattr(args, "command", None) == "import"
             and not (data_dir / "manifest.yaml").is_file()
         ):
-            return data_dir, plan_directory(data_dir), False
-        return data_dir, None, True
+            return data_dir, plan_directory(data_dir), False, "files"
+        return data_dir, None, True, "files"
     source, paths = live_sample_paths()
     print(f"Using live sample from contribution.yaml ({source}):")
     for p in paths:
         print(f"  {p}")
-    return paths[0].parent, plan_files(paths), False
+    kind = "fixtures" if source == "fixtures" else "sample"
+    return paths[0].parent, plan_files(paths), False, kind
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -83,7 +84,7 @@ def _main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("--file", help="CSV path (default: the manifest's file for the signal)")
 
     args = parser.parse_args(argv)
-    data_dir, planned, write_sidecar = _resolve_sources(args)
+    data_dir, planned, write_sidecar, import_from = _resolve_sources(args)
 
     if args.command == "plan":
         manifest = planned if planned is not None else plan_directory(data_dir)
@@ -119,7 +120,7 @@ def _main(argv: list[str] | None = None) -> int:
     client = W4HClient()
 
     if args.command == "import":
-        for r in import_all(client, args.dataset_id, manifest, data_dir, mode=args.mode):
+        for r in import_all(client, args.dataset_id, manifest, data_dir, mode=args.mode, import_from=import_from):
             print(
                 f"{r['signal']}: inserted={r['inserted']} skipped={r['skipped']} "
                 f"→ {r.get('physical_schema')}.{r.get('physical_table')}"
@@ -128,7 +129,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     signal = signal_by_slug(manifest, args.signal)
     csv_path = Path(args.file).resolve() if args.file else None
-    r = import_signal(client, args.dataset_id, signal, data_dir, mode="append", csv_path=csv_path)
+    r = import_signal(client, args.dataset_id, signal, data_dir, mode="append", csv_path=csv_path, import_from=import_from)
     print(f"sync {r['signal']}: inserted={r['inserted']} skipped={r['skipped']}")
     return 0
 

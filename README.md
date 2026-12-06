@@ -1,6 +1,6 @@
 # W4H Glucose Monitor CSV File Importer
 
-Notebook + CLI to import **glucose-monitor CSV files you supply** into W4H. The two layouts it recognizes are Dexcom Clarity and Abbott FreeStyle LibreLink. Pick your own files (or point the CLI at a folder); the importer builds a GeoMTS mapping from their headers, lets you review it, and ingests them through the W4H API. Credentials stay in a local `.env` (never committed).
+Notebook + CLI to import **glucose-monitor CSV or .txt files you supply** into W4H. The two layouts it recognizes are Dexcom Clarity and Abbott FreeStyle Libre. Pick your own files (or point the CLI at a folder); the importer builds a GeoMTS mapping from their headers, lets you review it, and ingests them through the W4H API. Credentials stay in a local `.env` (never committed). Libre reader `.txt` tables are the same historic-glucose series as the CSV (often tab-separated, with a short preamble): they load into the same table, and duplicate rows are skipped.
 
 **Publisher:** usc-infolab · **Kinds:** notebook, CLI · **Language:** Python
 

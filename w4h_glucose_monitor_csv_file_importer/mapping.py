@@ -188,7 +188,9 @@ def build_signal(profile: dict) -> dict:
 
 
 DEVICE_LABEL = "glucose monitor"
-EXPECTED_FILES = "a Dexcom Clarity or FreeStyle LibreLink CSV export"
+EXPECTED_FILES = "a Dexcom Clarity or FreeStyle Libre CSV or .txt export"
+TABLE_SUFFIXES = {".csv", ".txt", ".tsv"}
+SIDECAR_SUFFIXES = {".txt", ".tsv"}
 
 
 class UnrecognizedFilesError(ValueError):
@@ -221,6 +223,33 @@ def check_recognized(manifest: dict) -> list[str]:
     return unknown
 
 
+def _attach_sidecars(signals: list[dict]) -> list[dict]:
+    """Libre .txt/.tsv is the same historic-glucose series as the CSV: one table.
+
+    Duplicate rows are dropped on ingest by dedupe_columns (serial + timestamp).
+    """
+    primaries, sidecars = [], []
+    for sig in signals:
+        sig["files"] = [sig["file"]]
+        ext = Path(sig["file"]).suffix.lower()
+        (sidecars if ext in SIDECAR_SUFFIXES else primaries).append(sig)
+    by_shape = {s.get("matched_shape"): s for s in primaries if s.get("matched_shape")}
+    leftover = []
+    for sig in sidecars:
+        host = by_shape.get(sig.get("matched_shape"))
+        if host:
+            if sig["file"] not in host["files"]:
+                host["files"].append(sig["file"])
+            print(
+                f"NOTE: {sig['file']} loads into {host['slug']} with {host['file']} "
+                f"(same {sig.get('matched_shape')} layout; duplicate rows are skipped)",
+                flush=True,
+            )
+        else:
+            leftover.append(sig)
+    return primaries + leftover
+
+
 def build_manifest(profiles: list[dict]) -> dict:
     signals, counts = [], {}
     for profile in profiles:
@@ -230,30 +259,51 @@ def build_manifest(profiles: list[dict]) -> dict:
             sig["slug"] = f"{sig['slug']}_{counts[sig['slug']]}"
             sig["geomts_mapping"]["signal_type"] = sig["slug"]
         signals.append(sig)
+    signals = _attach_sidecars(signals)
     manifest = {"vendor": VENDOR, "format": "csv", "version": "1.0.0", "signals": signals}
     apply_catalog(manifest)
     check_recognized(manifest)
     return manifest
 
 
+def _list_table_files(data_dir: Path) -> list[Path]:
+    files = []
+    for ext in TABLE_SUFFIXES:
+        files.extend(Path(data_dir).glob(f"*{ext}"))
+    return sorted({p.resolve() for p in files if p.is_file()}, key=lambda p: p.name.lower())
+
+
 def plan_files(csv_files: list[Path]) -> dict:
-    """Profile the given CSVs (in list order) and return a draft manifest (nothing written)."""
+    """Profile the given CSV/TXT/TSV files and return a draft manifest (nothing written)."""
     paths = [Path(p) for p in csv_files]
     missing = [str(p) for p in paths if not p.is_file()]
     if missing:
-        raise FileNotFoundError("CSV file(s) not found:\n  " + "\n  ".join(missing))
+        raise FileNotFoundError("Glucose file(s) not found:\n  " + "\n  ".join(missing))
     if not paths:
-        raise FileNotFoundError("No .csv files to plan")
-    profiles = [profile_csv(p) for p in paths]
-    empty = [p["name"] for p in profiles if not p["headers"]]
-    if empty:
-        raise ValueError(f"Empty or headerless CSV file(s): {', '.join(empty)}")
+        raise FileNotFoundError("No .csv or .txt files to plan")
+    profiles = []
+    skipped = []
+    for path in paths:
+        profile = profile_csv(path)
+        if not profile["headers"]:
+            skipped.append(path.name)
+            continue
+        sidecar = path.suffix.lower() in SIDECAR_SUFFIXES
+        if sidecar and not matched_shape(profile["headers"]):
+            skipped.append(path.name)
+            continue
+        profiles.append(profile)
+    if skipped:
+        shown = ", ".join(skipped[:5]) + (f" and {len(skipped) - 5} more" if len(skipped) > 5 else "")
+        print(f"WARNING: skipped {len(skipped)} file(s) that are not glucose tables: {shown}", flush=True)
+    if not profiles:
+        raise FileNotFoundError("No glucose CSV or .txt tables in the given files")
     return build_manifest(profiles)
 
 
 def plan_directory(data_dir: Path) -> dict:
-    """Profile every *.csv in data_dir and return a draft manifest (nothing written)."""
-    csv_files = sorted(Path(data_dir).glob("*.csv"))
-    if not csv_files:
-        raise FileNotFoundError(f"No .csv files found in {data_dir}")
-    return plan_files(csv_files)
+    """Profile glucose CSV and .txt tables in data_dir."""
+    files = _list_table_files(data_dir)
+    if not files:
+        raise FileNotFoundError(f"No .csv or .txt files found in {data_dir}")
+    return plan_files(files)

@@ -52,20 +52,27 @@ def infer_type(values: list[str]) -> str:
     return "text"
 
 
-def detect_delimiter(header_line: str) -> str:
-    return max(DELIMITERS, key=lambda d: header_line.count(d))
+def detect_delimiter(sample: str) -> str:
+    """Pick comma, tab, or semicolon from the line with the most separators."""
+    best, best_n = ",", -1
+    for line in str(sample or "").splitlines()[:40]:
+        for d in DELIMITERS:
+            n = line.count(d)
+            if n > best_n:
+                best, best_n = d, n
+    return best
 
 
 def profile_csv(path: Path) -> dict:
     """Header, delimiter and inferred types from the first PREVIEW_ROWS data rows."""
     with Path(path).open(newline="", encoding="utf-8-sig") as f:
-        first = f.readline()
-        delimiter = detect_delimiter(first)
+        sample = "".join(f.readline() for _ in range(40))
+        delimiter = detect_delimiter(sample)
         f.seek(0)
+        from .shapes import keep_row, skip_to_header
         reader = csv.reader(f, delimiter=delimiter)
-        headers = [h.strip() for h in next(reader, [])]
+        headers = skip_to_header(reader)
         # Clarity preamble rows are not glucose readings; infer types from rows we will import.
-        from .shapes import keep_row
         preview = []
         for row in reader:
             if keep_row(headers, row):
