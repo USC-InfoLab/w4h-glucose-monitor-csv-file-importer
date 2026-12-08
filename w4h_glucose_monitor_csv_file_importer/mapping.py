@@ -20,6 +20,7 @@ from .shapes import (
     PREFERRED_COLUMNS,
     SUBJECT_CANON,
     canonicalize_header,
+    is_generic_glucose_column,
     matched_shape,
 )
 
@@ -30,7 +31,10 @@ _LON_RE = re.compile(r"^(lon|lng|long|longitude)$", re.I)
 _DATE_NAME_RE = re.compile(r"^date$", re.I)
 _TIME_NAME_RE = re.compile(r"^(time|timestamp)$", re.I)
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_TIME_CANON = {"timestamp", "datetime"}
+_TIME_CANON = {
+    "timestamp", "datetime", "devicetimestamp", "displaytime", "systemtime", "readingtime", "localtime",
+    "eventtime", "recordedtime", "timeofreading",
+}
 _SKIP_DIRS = {"fixtures", "data", "e4", "tests", "csv", "raw", "dataset", "tmp"}
 
 
@@ -100,12 +104,23 @@ def build_signal(profile: dict) -> dict:
     canon_of = {c["name"]: canonicalize_header(c["source"]) for c in columns}
 
     subject = None
-    for canon in SUBJECT_CANON:
+    # Several files in one table (one export per participant): a device serial is not
+    # the participant. Take the subject from each file's folder or name instead.
+    excluded_subjects = {"serialnumber"} if profile.get("files") else set()
+    subject_canon = [c for c in SUBJECT_CANON if c not in excluded_subjects]
+    for canon in subject_canon:
         subject = next((c["name"] for c in columns if canon_of[c["name"]] == canon), None)
         if subject:
             break
     if subject is None:
-        subject = next((c["name"] for c in columns if _is_subject_header(c["source"])), None)
+        subject = next(
+            (
+                c["name"]
+                for c in columns
+                if _is_subject_header(c["source"]) and canon_of[c["name"]] not in excluded_subjects
+            ),
+            None,
+        )
     injected = False
     if subject is None:
         subject = "subject_id"
@@ -172,7 +187,8 @@ def build_signal(profile: dict) -> dict:
         mapping["geo"] = geo
     signal = {
         "slug": slug,
-        "file": profile["name"],
+        # Path relative to the data folder (a dropped folder keeps its subfolders); slug stays from the name.
+        "file": profile.get("file") or profile["name"],
         "delimiter": profile.get("delimiter", ","),
         "description": "",
         "columns": columns,
@@ -182,6 +198,11 @@ def build_signal(profile: dict) -> dict:
     if injected:
         signal["subject_from_file"] = True
     shape = matched_shape(profile["headers"])
+    if not shape and time is not None and any(
+        is_generic_glucose_column(c["source"]) for c in columns if c["name"] in {v["source"] for v in values}
+    ):
+        # Not a Dexcom/Libre export, but a time column plus a numeric glucose column.
+        shape = "generic_glucose"
     if shape:
         signal["matched_shape"] = shape
     return signal
@@ -213,14 +234,89 @@ def check_recognized(manifest: dict) -> list[str]:
     shown = ", ".join(unknown[:5]) + (f" and {len(unknown) - 5} more" if len(unknown) > 5 else "")
     if len(unknown) == len(manifest.get("signals", [])):
         raise UnrecognizedFilesError(
-            f"None of these files look like {DEVICE_LABEL} files (expected {EXPECTED_FILES}). "
-            f"Nothing was loaded. Check that you chose the right importer. Files: {shown}"
+            f"None of these files look like {DEVICE_LABEL} files (expected {EXPECTED_FILES}, "
+            "or a table with a time column and a numeric column named for glucose). "
+            f"Nothing was loaded. Check that you chose the right importer. Files: {shown}. "
+            f"Columns found: {_layouts_found(manifest)}"
         )
     print(
         f"WARNING: {len(unknown)} file(s) do not look like {DEVICE_LABEL} files and get a generic mapping: {shown}",
         flush=True,
     )
     return unknown
+
+
+def _layouts_found(manifest: dict, limit: int = 3) -> str:
+    """Distinct column-name layouts of unrecognized signals (names only, never values)."""
+    layouts = []
+    for sig in manifest.get("signals", []):
+        if sig.get("matched_shape"):
+            continue
+        names = [c.get("source") or c["name"] for c in sig.get("columns", []) if not c.get("injected")]
+        if names not in layouts:
+            layouts.append(names)
+    shown = "; ".join("[" + ", ".join(names) + "]" for names in layouts[:limit])
+    more = f" and {len(layouts) - limit} other layout(s)" if len(layouts) > limit else ""
+    return (shown or "[no header row]") + more
+
+
+_TYPE_RANK = {"integer": 0, "bigint": 1, "double precision": 2, "numeric": 2}
+
+
+def _widen(a: str, b: str) -> str:
+    """One type that fits both files' values for the same column."""
+    if a == b:
+        return a
+    if a in _TYPE_RANK and b in _TYPE_RANK:
+        return a if _TYPE_RANK[a] >= _TYPE_RANK[b] else b
+    if {a, b} == {"date", "timestamp"}:
+        return "timestamp"
+    return "text"
+
+
+def _group_profiles(profiles: list[dict]) -> list[dict]:
+    """Merge files that share a header layout into one profile (one table).
+
+    A study folder usually has one export per participant (``SBS039/…csv``); they
+    belong in one table with the subject taken from each file's folder or name.
+    Types are widened across files, ignoring columns that were empty in a file.
+    """
+    groups: dict[tuple, list[dict]] = {}
+    for prof in profiles:
+        key = (Path(prof.get("file") or prof["name"]).suffix.lower(), tuple(sorted(canonicalize_header(h) for h in prof["headers"])))
+        groups.setdefault(key, []).append(prof)
+    merged = []
+    for members in groups.values():
+        if len(members) == 1:
+            merged.append(members[0])
+            continue
+        first = members[0]
+        index_of = [{canonicalize_header(h): i for i, h in enumerate(m["headers"])} for m in members]
+        types = []
+        for header in first["headers"]:
+            canon = canonicalize_header(header)
+            seen = []
+            for m, idx in zip(members, index_of):
+                i = idx[canon]
+                has = m.get("has_values", [True] * len(m["headers"]))
+                if has[i]:
+                    seen.append(m["inferred_types"][i])
+            t = seen[0] if seen else "text"
+            for other in seen[1:]:
+                t = _widen(t, other)
+            types.append(t)
+        shape = matched_shape(first["headers"])
+        label = shape or "glucose"
+        merged.append({
+            **first,
+            "name": f"{label}.csv",
+            "file": first.get("file") or first["name"],
+            "files": [m.get("file") or m["name"] for m in members],
+            "inferred_types": types,
+            "has_values": [True] * len(types),
+        })
+        print(f"NOTE: {len(members)} files share one column layout and load into one table ({label})", flush=True)
+    return merged
 
 
 def _attach_sidecars(signals: list[dict]) -> list[dict]:
@@ -230,7 +326,7 @@ def _attach_sidecars(signals: list[dict]) -> list[dict]:
     """
     primaries, sidecars = [], []
     for sig in signals:
-        sig["files"] = [sig["file"]]
+        sig.setdefault("files", [sig["file"]])
         ext = Path(sig["file"]).suffix.lower()
         (sidecars if ext in SIDECAR_SUFFIXES else primaries).append(sig)
     by_shape = {s.get("matched_shape"): s for s in primaries if s.get("matched_shape")}
@@ -252,8 +348,10 @@ def _attach_sidecars(signals: list[dict]) -> list[dict]:
 
 def build_manifest(profiles: list[dict]) -> dict:
     signals, counts = [], {}
-    for profile in profiles:
+    for profile in _group_profiles(profiles):
         sig = build_signal(profile)
+        if profile.get("files"):
+            sig["files"] = list(profile["files"])
         counts[sig["slug"]] = counts.get(sig["slug"], 0) + 1
         if counts[sig["slug"]] > 1:
             sig["slug"] = f"{sig['slug']}_{counts[sig['slug']]}"
@@ -267,14 +365,26 @@ def build_manifest(profiles: list[dict]) -> dict:
 
 
 def _list_table_files(data_dir: Path) -> list[Path]:
+    """Table files in data_dir and its subfolders (an in-app folder drop keeps the folder layout).
+
+    Skips hidden files and folders and macOS zip leftovers (``__MACOSX``).
+    """
+    root = Path(data_dir).resolve()
     files = []
     for ext in TABLE_SUFFIXES:
-        files.extend(Path(data_dir).glob(f"*{ext}"))
-    return sorted({p.resolve() for p in files if p.is_file()}, key=lambda p: p.name.lower())
+        for path in root.rglob(f"*{ext}"):
+            rel = path.relative_to(root).parts
+            if any(part.startswith(".") or part == "__MACOSX" for part in rel):
+                continue
+            files.append(path)
+    return sorted({p.resolve() for p in files if p.is_file()}, key=lambda p: (p.name.lower(), str(p).lower()))
 
 
-def plan_files(csv_files: list[Path]) -> dict:
-    """Profile the given CSV/TXT/TSV files and return a draft manifest (nothing written)."""
+def plan_files(csv_files: list[Path], base_dir: Path | None = None) -> dict:
+    """Profile the given CSV/TXT/TSV files and return a draft manifest (nothing written).
+
+    With base_dir, each signal's ``file`` is the path relative to it, so files in subfolders load.
+    """
     paths = [Path(p) for p in csv_files]
     missing = [str(p) for p in paths if not p.is_file()]
     if missing:
@@ -285,6 +395,11 @@ def plan_files(csv_files: list[Path]) -> dict:
     skipped = []
     for path in paths:
         profile = profile_csv(path)
+        if base_dir is not None:
+            try:
+                profile["file"] = path.resolve().relative_to(Path(base_dir).resolve()).as_posix()
+            except ValueError:
+                pass
         if not profile["headers"]:
             skipped.append(path.name)
             continue
@@ -305,5 +420,5 @@ def plan_directory(data_dir: Path) -> dict:
     """Profile glucose CSV and .txt tables in data_dir."""
     files = _list_table_files(data_dir)
     if not files:
-        raise FileNotFoundError(f"No .csv or .txt files found in {data_dir}")
-    return plan_files(files)
+        raise FileNotFoundError(f"No .csv or .txt files found in {data_dir} or its subfolders")
+    return plan_files(files, base_dir=data_dir)

@@ -1,6 +1,6 @@
 # AGENTS.md — w4h-glucose-monitor-csv-file-importer
 
-Importer module for **user-supplied glucose-monitor CSV and .txt files** (notebook + CLI + tests). Recognizes Dexcom Clarity and FreeStyle Libre headers. Libre `.txt` uses the same mapping as the CSV; when both are present they share one table (duplicate historic rows are skipped). No bundled Kaggle download. The notebook picks files with a chooser. In-app **Run** / `./run.sh` calls the CLI and loads the synthetic fixtures declared in `contribution.yaml`.
+Importer module for **user-supplied glucose-monitor CSV and .txt files** (notebook + CLI + tests). Recognizes Dexcom Clarity and FreeStyle Libre headers, plus a generic glucose table (a time column and a numeric column named for glucose). Searches subfolders (in-app folder drops keep their layout); files with the same column layout load into one table, with the subject from each file's folder or name (never the sensor Serial Number in that case; a single Libre file still uses it). The header is found past wide LibreView/Clarity report lines (e.g. Libre Pro exports put it on line 3). Libre `.txt` uses the same mapping as the CSV; when both are present they share one table (duplicate historic rows are skipped). No bundled Kaggle download. The notebook picks files with a chooser. In-app **Run** / `./run.sh` calls the CLI and loads the synthetic fixtures declared in `contribution.yaml`.
 
 Kaggle references (do not copy those files into git):
 

@@ -10,7 +10,7 @@ from .config import SOURCE_NAME, TABLE_PREFIX
 from .contribution import import_batch_fields
 from .mapping import subject_label
 from .profile import profile_csv
-from .shapes import canonicalize_header, keep_row, skip_to_header
+from .shapes import canonicalize_header, keep_row, read_header
 
 CHUNK_SIZE = 500
 # contribution-runner.js parses lines with this prefix into the run's structured
@@ -46,9 +46,9 @@ def iter_csv_rows(
     fill = fill or {}
     with csv_path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f, delimiter=delimiter)
-        headers = skip_to_header(reader)
+        headers, rows = read_header(reader)
         chunk: list[dict] = []
-        for cells in reader:
+        for cells in rows:
             if not keep_row(headers, cells):
                 continue
             row = _project_row(headers, cells, columns)
@@ -67,8 +67,17 @@ def count_csv_rows(csv_path: Path, delimiter: str = ",") -> int:
     """Kept data rows (one pass) for progress reporting."""
     with csv_path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f, delimiter=delimiter)
-        headers = skip_to_header(reader)
-        return sum(1 for cells in reader if keep_row(headers, cells))
+        headers, rows = read_header(reader)
+        return sum(1 for cells in rows if keep_row(headers, cells))
+
+
+def _resolve_signal_file(data_dir: Path, name: str) -> Path:
+    """A signal's file: its path relative to data_dir (may be in a subfolder), else the bare name there."""
+    root = Path(data_dir).resolve()
+    candidate = (root / name).resolve()
+    if candidate.is_file() and (candidate == root or root in candidate.parents):
+        return candidate
+    return (root / Path(name).name).resolve()
 
 
 def import_signal(
@@ -84,7 +93,7 @@ def import_signal(
 ) -> dict:
     slug = signal["slug"]
     names = signal.get("files") or ([signal["file"]] if signal.get("file") else [])
-    paths = [csv_path] if csv_path else [(Path(data_dir) / Path(name).name).resolve() for name in names]
+    paths = [csv_path] if csv_path else [_resolve_signal_file(data_dir, name) for name in names]
     missing = [str(p) for p in paths if not p.is_file()]
     if missing:
         raise FileNotFoundError(f"CSV missing for signal {slug!r}: {', '.join(missing)}")

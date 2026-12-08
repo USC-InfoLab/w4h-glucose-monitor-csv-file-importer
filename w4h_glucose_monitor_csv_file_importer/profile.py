@@ -69,12 +69,12 @@ def profile_csv(path: Path) -> dict:
         sample = "".join(f.readline() for _ in range(40))
         delimiter = detect_delimiter(sample)
         f.seek(0)
-        from .shapes import keep_row, skip_to_header
+        from .shapes import keep_row, read_header
         reader = csv.reader(f, delimiter=delimiter)
-        headers = skip_to_header(reader)
+        headers, rows = read_header(reader)
         # Clarity preamble rows are not glucose readings; infer types from rows we will import.
         preview = []
-        for row in reader:
+        for row in rows:
             if keep_row(headers, row):
                 preview.append(row)
             if len(preview) >= PREVIEW_ROWS:
@@ -82,9 +82,14 @@ def profile_csv(path: Path) -> dict:
     inferred = [
         infer_type([row[i] if i < len(row) else "" for row in preview]) for i in range(len(headers))
     ]
+    has_values = [
+        any(i < len(row) and str(row[i]).strip() for row in preview) for i in range(len(headers))
+    ]
     return {
         "name": Path(path).name,
         "delimiter": delimiter,
         "headers": headers,
         "inferred_types": inferred,
+        # Per column: any non-empty value in the preview (an empty column's "text" type is a guess).
+        "has_values": has_values,
     }
